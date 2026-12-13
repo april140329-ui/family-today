@@ -576,7 +576,7 @@ html.watch-mode .side button[data-view=study]{display:none!important}
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, onAuthStateChanged, signOut, reauthenticateWithPopup } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, doc, onSnapshot, updateDoc, FieldPath, deleteField, arrayUnion } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, doc, getDoc, onSnapshot, updateDoc, FieldPath, deleteField, arrayUnion } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {apiKey:"AIzaSyAWjIzWyxRxGpFY-4g2iu1Nd5alrKKumFM",authDomain:"family-today-14077.firebaseapp.com",projectId:"family-today-14077",storageBucket:"family-today-14077.firebasestorage.app",messagingSenderId:"283571926565",appId:"1:283571926565:web:6b81ee8a6ce46835c331cc"};
 const fbApp = initializeApp(firebaseConfig);
@@ -1805,4 +1805,51 @@ window.__setStudyRoadmap = async data => {
   if (JSON.stringify(clean).length > 120000) throw new Error('공부 로드맵이 너무 길어요.');
   await updateDoc(ref, { studyRoadmap: clean }); if (store) store.studyRoadmap = clean; renderStudy(); return clean.grades.length;
 };
+
+// ----- 학교 화면: 주간 시간표 각 요일 아래에 중식(나이스 공개 급식 정보) 표시. 학교 코드는 코드에 넣지 않고 classrooms/prodo/settings/meal 문서에서 읽습니다. -----
+let schoolLunchCfg = undefined;
+const schoolLunchCache = {};
+async function schoolLunchConfig() {
+  if (schoolLunchCfg !== undefined) return schoolLunchCfg;
+  const snap = await getDoc(doc(db, 'classrooms', 'prodo', 'settings', 'meal'));
+  const d = snap.exists() ? snap.data() : null;
+  schoolLunchCfg = d?.officeCode && d?.schoolCode ? { officeCode: String(d.officeCode), schoolCode: String(d.schoolCode) } : null;
+  return schoolLunchCfg;
+}
+function lunchMenuLines(text) {
+  return String(text || '').split(/<br\s*\/?>/i).map(x => x.replace(/\([\d.\s]+\)/g, '').replace(/\*/g, '').trim()).filter(Boolean);
+}
+async function schoolLunchRows(mon, cfg) {
+  const from = mon.replaceAll('-', ''), to = addDays(mon, 4).replaceAll('-', '');
+  const key = cfg.officeCode + cfg.schoolCode + from;
+  if (schoolLunchCache[key]) return schoolLunchCache[key];
+  const url = 'https://open.neis.go.kr/hub/mealServiceDietInfo?Type=json&pIndex=1&pSize=100&ATPT_OFCDC_SC_CODE=' + encodeURIComponent(cfg.officeCode) + '&SD_SCHUL_CODE=' + encodeURIComponent(cfg.schoolCode) + '&MLSV_FROM_YMD=' + from + '&MLSV_TO_YMD=' + to;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('급식 응답 ' + res.status);
+  const json = await res.json();
+  const rows = json?.mealServiceDietInfo?.[1]?.row || [];
+  const lunch = {};
+  for (const r of rows) if (String(r.MMEAL_SC_CODE) === '2') lunch[String(r.MLSV_YMD)] = lunchMenuLines(r.DDISH_NM);
+  schoolLunchCache[key] = lunch;
+  return lunch;
+}
+async function paintSchoolLunch() {
+  const { mon } = selectedSchoolWeek();
+  let cfg;
+  try { cfg = await schoolLunchConfig(); } catch (e) { console.warn('lunch config', e?.code || e); return; }
+  if (!cfg) return; // 설정 문서가 없으면 아무것도 표시하지 않습니다.
+  let lunch;
+  try { lunch = await schoolLunchRows(mon, cfg); } catch (e) { console.warn('lunch fetch', e?.message || e); return; }
+  if (selectedSchoolWeek().mon !== mon) return; // 주를 바꾼 뒤 늦게 도착한 응답은 버립니다.
+  document.querySelectorAll('#schoolWeek .sw-day').forEach((node, i) => {
+    const date = addDays(mon, i);
+    let box = node.querySelector('.school-lunch');
+    if (!box) { box = document.createElement('div'); box.className = 'school-lunch'; box.style.cssText = 'margin-top:8px;font-size:12px;line-height:1.45'; node.appendChild(box); }
+    const menu = lunch[date.replaceAll('-', '')];
+    box.innerHTML = '<b>🍚 중식</b><div class="sw-note">' + (menu && menu.length ? esc(menu.join(' · ')) : '급식 정보가 없어요(방학·휴업일일 수 있어요).') + '</div>';
+  });
+}
+const schoolLunchPrevRender = renderSchoolV2;
+renderSchoolV2 = function () { schoolLunchPrevRender(); paintSchoolLunch(); };
+
 </script></body></html>
