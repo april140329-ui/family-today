@@ -702,9 +702,14 @@ function activeTimetable() {
   if (Object.values(version).some(rows => Array.isArray(rows) && rows.length)) return version;
   return parseTimetable(store?.timetable);
 }
+// 수정하기 draft 원본. 방학을 고르면 저장된 방학 시간표만 편집하고, 학기 시간표로 대체하지 않습니다.
+function editableTimetable() {
+  if (timetableActive === '방학') return parseTimetable(parseTimetable(store?.timetableVersions)['방학']);
+  return activeTimetable();
+}
 function renderTimetableEditor() {
   const box=$('timetableEditor'); if(!box||box.hidden||!timetableDraft)return;
-  box.innerHTML=timetableDays.map(d=>`<section class="time-edit-day" data-edit-day="${d.key}"><h4>${d.label}</h4><div class="time-edit-rows">${(timetableDraft[d.key]||[]).map((e,i)=>`<div class="time-edit-row"><input data-time value="${esc(e.time||'')}" placeholder="시간 (예: 09:00–13:30)" aria-label="${d.label} 시간"><input data-activity value="${esc(e.activity||'')}" placeholder="수업·활동" aria-label="${d.label} 일정"><button type="button" class="del" data-time-remove="${i}" aria-label="일정 삭제">×</button></div>`).join('')}</div><button type="button" class="btn small" data-time-add="${d.key}">+ 시간 추가</button></section>`).join('')+`<div class="time-edit-actions"><button type="button" class="btn primary" id="timetableSave">저장</button><button type="button" class="btn" id="timetableCancel">취소</button></div>`;
+  box.innerHTML=(timetableActive==='방학'?'<p class="grid-note">방학 시간표를 편집해요.</p>':'')+timetableDays.map(d=>`<section class="time-edit-day" data-edit-day="${d.key}"><h4>${d.label}</h4><div class="time-edit-rows">${(timetableDraft[d.key]||[]).map((e,i)=>`<div class="time-edit-row"><input data-time value="${esc(e.time||'')}" placeholder="시간 (예: 09:00–13:30)" aria-label="${d.label} 시간"><input data-activity value="${esc(e.activity||'')}" placeholder="수업·활동" aria-label="${d.label} 일정"><button type="button" class="del" data-time-remove="${i}" aria-label="일정 삭제">×</button></div>`).join('')}</div><button type="button" class="btn small" data-time-add="${d.key}">+ 시간 추가</button></section>`).join('')+`<div class="time-edit-actions"><button type="button" class="btn primary" id="timetableSave">저장</button><button type="button" class="btn" id="timetableCancel">취소</button></div>`;
   box.querySelectorAll('[data-time-add]').forEach(b=>b.onclick=()=>{(timetableDraft[b.dataset.timeAdd]??=[]).push({time:'',activity:''});renderTimetableEditor();});
   box.querySelectorAll('[data-time-remove]').forEach(b=>b.onclick=()=>{const d=b.closest('[data-edit-day]').dataset.editDay;timetableDraft[d].splice(Number(b.dataset.timeRemove),1);renderTimetableEditor();});
   box.querySelectorAll('[data-time]').forEach(inp=>inp.oninput=e=>{const d=inp.closest('[data-edit-day]').dataset.editDay,i=[...inp.closest('.time-edit-rows').children].indexOf(inp.closest('.time-edit-row'));timetableDraft[d][i].time=e.target.value;});
@@ -713,7 +718,7 @@ function renderTimetableEditor() {
   $('timetableCancel').onclick=()=>{timetableDraft=null;box.hidden=true;};
 }
 $('timetableVersion').onchange=async e=>{const previous=store?.timetableActive||timetableActive;timetableActive=e.target.value;if(store)store.timetableActive=timetableActive;timetableDraft=null;$('timetableEditor').hidden=true;renderTimetable();try{await updateDoc(ref,{timetableActive});}catch{if(store)store.timetableActive=previous;timetableActive=previous;renderTimetable();}};
-$('timetableEditBtn').onclick=()=>{timetableDraft=JSON.parse(JSON.stringify(activeTimetable()));for(const d of timetableDays)timetableDraft[d.key]??=[];$('timetableEditor').hidden=false;renderTimetableEditor();};
+$('timetableEditBtn').onclick=()=>{timetableDraft=JSON.parse(JSON.stringify(editableTimetable()));for(const d of timetableDays)timetableDraft[d.key]??=[];$('timetableEditor').hidden=false;renderTimetableEditor();};
 var ttWeekShift = 0;
 function ttStartMin(t){const m=String(t||'').match(/(\d{1,2}):(\d{2})/);return m?Number(m[1])*60+Number(m[2]):-1}
 function ttRowsFor(date){const dow=new Date(date+'T00:00:00').getDay();if(dow<1||dow>5)return [];const se=store?.timetableSeasons||{};let rows=[];if(!se.termEnd||date<=se.termEnd){const key=['','mon','tue','wed','thu','fri'][dow];rows=((activeTimetable()||{})[key]||[]).map(e=>({time:e.time||'',activity:e.activity||''}))}for(const e of se.entries||[]){if(e.start<=date&&date<=(e.end||e.start)&&(e.weekdays||[]).includes(dow)&&!(e.skip||[]).includes(date))rows.push({time:e.time||'',activity:e.activity||''})}return rows.map((r,i)=>({r,i})).sort((a,b)=>ttStartMin(a.r.time)-ttStartMin(b.r.time)||a.i-b.i).map(o=>o.r)}
