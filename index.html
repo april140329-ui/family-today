@@ -427,7 +427,7 @@ body.v2 #integratedHint,body.v2 #integratedTimeline,body.v2 #unifiedTaskPanel{di
 .school-day-extra{margin-top:7px;padding-top:5px;border-top:1px solid var(--line);font-size:11px;line-height:1.4}.school-day-extra>b{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}.school-day-extra .sw-note{margin:2px 0}
 
 .tt-nav{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap}.tt-nav b{font-size:14px;min-width:96px;text-align:center}
-</style><style id="study-css">
+.vacation-edit-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid #e5ece6}.vacation-edit-row input[data-vac-time]{flex:1 1 130px;min-width:0}.vacation-edit-row input[data-vac-activity]{flex:2 1 160px;min-width:0}.vacation-edit-days{display:flex;gap:6px;flex-wrap:wrap}.vacation-edit-days label{font-size:13px;display:inline-flex;align-items:center;gap:2px}.vacation-edit-range{font-size:12px;color:#7a8c80}</style><style id="study-css">
 .study{display:grid;gap:12px}
 .study .vcard h2,.study .vcard h3{font-size:16px}
 .study-lead{font-size:14px;line-height:1.65;margin:4px 0 0;color:var(--ink)}
@@ -702,14 +702,9 @@ function activeTimetable() {
   if (Object.values(version).some(rows => Array.isArray(rows) && rows.length)) return version;
   return parseTimetable(store?.timetable);
 }
-// 수정하기 draft 원본. 방학을 고르면 저장된 방학 시간표만 편집하고, 학기 시간표로 대체하지 않습니다.
-function editableTimetable() {
-  if (timetableActive === '방학') return parseTimetable(parseTimetable(store?.timetableVersions)['방학']);
-  return activeTimetable();
-}
 function renderTimetableEditor() {
   const box=$('timetableEditor'); if(!box||box.hidden||!timetableDraft)return;
-  box.innerHTML=(timetableActive==='방학'?'<p class="grid-note">방학 시간표를 편집해요.</p>':'')+timetableDays.map(d=>`<section class="time-edit-day" data-edit-day="${d.key}"><h4>${d.label}</h4><div class="time-edit-rows">${(timetableDraft[d.key]||[]).map((e,i)=>`<div class="time-edit-row"><input data-time value="${esc(e.time||'')}" placeholder="시간 (예: 09:00–13:30)" aria-label="${d.label} 시간"><input data-activity value="${esc(e.activity||'')}" placeholder="수업·활동" aria-label="${d.label} 일정"><button type="button" class="del" data-time-remove="${i}" aria-label="일정 삭제">×</button></div>`).join('')}</div><button type="button" class="btn small" data-time-add="${d.key}">+ 시간 추가</button></section>`).join('')+`<div class="time-edit-actions"><button type="button" class="btn primary" id="timetableSave">저장</button><button type="button" class="btn" id="timetableCancel">취소</button></div>`;
+  box.innerHTML=timetableDays.map(d=>`<section class="time-edit-day" data-edit-day="${d.key}"><h4>${d.label}</h4><div class="time-edit-rows">${(timetableDraft[d.key]||[]).map((e,i)=>`<div class="time-edit-row"><input data-time value="${esc(e.time||'')}" placeholder="시간 (예: 09:00–13:30)" aria-label="${d.label} 시간"><input data-activity value="${esc(e.activity||'')}" placeholder="수업·활동" aria-label="${d.label} 일정"><button type="button" class="del" data-time-remove="${i}" aria-label="일정 삭제">×</button></div>`).join('')}</div><button type="button" class="btn small" data-time-add="${d.key}">+ 시간 추가</button></section>`).join('')+`<div class="time-edit-actions"><button type="button" class="btn primary" id="timetableSave">저장</button><button type="button" class="btn" id="timetableCancel">취소</button></div>`;
   box.querySelectorAll('[data-time-add]').forEach(b=>b.onclick=()=>{(timetableDraft[b.dataset.timeAdd]??=[]).push({time:'',activity:''});renderTimetableEditor();});
   box.querySelectorAll('[data-time-remove]').forEach(b=>b.onclick=()=>{const d=b.closest('[data-edit-day]').dataset.editDay;timetableDraft[d].splice(Number(b.dataset.timeRemove),1);renderTimetableEditor();});
   box.querySelectorAll('[data-time]').forEach(inp=>inp.oninput=e=>{const d=inp.closest('[data-edit-day]').dataset.editDay,i=[...inp.closest('.time-edit-rows').children].indexOf(inp.closest('.time-edit-row'));timetableDraft[d][i].time=e.target.value;});
@@ -717,8 +712,43 @@ function renderTimetableEditor() {
   $('timetableSave').onclick=async()=>{const versions=parseTimetable(store.timetableVersions);versions[timetableActive]=timetableDraft;try{await updateDoc(ref,{timetableVersions:versions,timetableActive});store.timetableVersions=versions;store.timetableActive=timetableActive;timetableDraft=null;box.hidden=true;renderTimetable();}catch(e){alert('시간표를 저장하지 못했어요. 연결을 확인해 주세요.');}};
   $('timetableCancel').onclick=()=>{timetableDraft=null;box.hidden=true;};
 }
-$('timetableVersion').onchange=async e=>{const previous=store?.timetableActive||timetableActive;timetableActive=e.target.value;if(store)store.timetableActive=timetableActive;timetableDraft=null;$('timetableEditor').hidden=true;renderTimetable();try{await updateDoc(ref,{timetableActive});}catch{if(store)store.timetableActive=previous;timetableActive=previous;renderTimetable();}};
-$('timetableEditBtn').onclick=()=>{timetableDraft=JSON.parse(JSON.stringify(editableTimetable()));for(const d of timetableDays)timetableDraft[d.key]??=[];$('timetableEditor').hidden=false;renderTimetableEditor();};
+// 방학 수정하기: 기준일(termEnd) 다음 날부터 시작하는 시즌 항목(timetableSeasons.entries)만 편집합니다.
+// 기준일 이전 항목, 학기 시간표, 저장된 방학 버전(timetableVersions['방학'])은 건드리지 않습니다.
+let vacDraft = null;
+const vacDayNames = [{n:1,label:'월'},{n:2,label:'화'},{n:3,label:'수'},{n:4,label:'목'},{n:5,label:'금'}];
+const vacTimePattern = /^\d{1,2}:\d{2}\s*[–~−-]\s*\d{1,2}:\d{2}$/;
+function startVacationEdit() {
+  const se = store?.timetableSeasons || {};
+  vacDraft = se.termEnd ? (se.entries || []).filter(e => e.start > se.termEnd).map(e => ({ orig: e, start: e.start, end: e.end || e.start, time: e.time || '', activity: e.activity || '', weekdays: [...(e.weekdays || [])] })) : null;
+}
+function renderVacationEditor() {
+  const box = $('timetableEditor');
+  const se = store?.timetableSeasons || {};
+  if (!se.termEnd || !vacDraft) { box.innerHTML = '<p class="grid-note">방학 기준일이 없어서 방학 일정을 편집할 수 없어요.</p>'; return; }
+  const rows = vacDraft.map((r, i) => '<div class="vacation-edit-row" data-vac-index="' + i + '"><input data-vac-time value="' + esc(r.time) + '" placeholder="시간 (예: 13:10–14:00)" aria-label="일정 시간"><input data-vac-activity value="' + esc(r.activity) + '" placeholder="수업·활동" aria-label="일정 이름"><span class="vacation-edit-days" role="group" aria-label="요일">' + vacDayNames.map(d => '<label><input type="checkbox" data-vac-day="' + d.n + '"' + (r.weekdays.includes(d.n) ? ' checked' : '') + '>' + d.label + '</label>').join('') + '</span><small class="vacation-edit-range">' + esc(r.start) + '~' + esc(r.end) + '</small><button type="button" class="del" data-vac-remove aria-label="일정 삭제">×</button></div>').join('');
+  box.innerHTML = '<p class="grid-note">기준일 ' + esc(se.termEnd) + ' 다음 날부터의 방학 일정만 편집해요. 기준일 이전 시간표는 바뀌지 않아요.</p>' + (rows || '<p class="grid-note">등록된 방학 일정이 없어요.</p>') + '<div class="time-edit-actions"><button type="button" class="btn small" id="vacAdd">+ 방학 일정 추가</button><button type="button" class="btn primary" id="vacSave">저장</button><button type="button" class="btn" id="vacCancel">취소</button></div>';
+  const idx = el => Number(el.closest('[data-vac-index]').dataset.vacIndex);
+  box.querySelectorAll('[data-vac-time]').forEach(inp => inp.oninput = () => { vacDraft[idx(inp)].time = inp.value; });
+  box.querySelectorAll('[data-vac-activity]').forEach(inp => inp.oninput = () => { vacDraft[idx(inp)].activity = inp.value; });
+  box.querySelectorAll('[data-vac-day]').forEach(cb => cb.onchange = () => { const r = vacDraft[idx(cb)], n = Number(cb.dataset.vacDay); r.weekdays = cb.checked ? [...new Set([...r.weekdays, n])].sort() : r.weekdays.filter(x => x !== n); });
+  box.querySelectorAll('[data-vac-remove]').forEach(b => b.onclick = () => { vacDraft.splice(idx(b), 1); renderVacationEditor(); });
+  $('vacAdd').onclick = () => { const ends = vacDraft.map(r => r.end).filter(Boolean).sort(); const start = addDays(se.termEnd, 1); vacDraft.push({ orig: null, start, end: ends.length ? ends[ends.length - 1] : start, time: '', activity: '', weekdays: [] }); renderVacationEditor(); };
+  $('vacSave').onclick = saveVacationEdit;
+  $('vacCancel').onclick = () => { vacDraft = null; box.hidden = true; };
+}
+async function saveVacationEdit() {
+  const se = store?.timetableSeasons || {};
+  if (!se.termEnd || !vacDraft) return;
+  if (vacDraft.some(r => !r.activity.trim() || !r.weekdays.length)) { alert('일정 이름과 요일을 입력해 주세요.'); return; }
+  if (vacDraft.some(r => r.time.trim() && !vacTimePattern.test(r.time.trim()))) { alert('시간은 13:10–14:00 형식으로 입력하거나 비워 주세요.'); return; }
+  const kept = (se.entries || []).filter(e => !(e.start > se.termEnd));
+  const edited = vacDraft.map(r => r.orig ? { ...r.orig, time: r.time.trim(), activity: r.activity.trim(), weekdays: [...r.weekdays] } : { start: r.start, end: r.end, weekdays: [...r.weekdays], time: r.time.trim(), activity: r.activity.trim(), skip: [] });
+  const next = { ...se, entries: [...kept, ...edited] };
+  try { await updateDoc(ref, { timetableSeasons: next }); store.timetableSeasons = next; vacDraft = null; $('timetableEditor').hidden = true; renderTimetable(); }
+  catch (e) { alert('방학 일정을 저장하지 못했어요. 연결을 확인해 주세요.'); }
+}
+$('timetableVersion').onchange=async e=>{const previous=store?.timetableActive||timetableActive;timetableActive=e.target.value;if(store)store.timetableActive=timetableActive;timetableDraft=null;vacDraft=null;$('timetableEditor').hidden=true;renderTimetable();try{await updateDoc(ref,{timetableActive});}catch{if(store)store.timetableActive=previous;timetableActive=previous;renderTimetable();}};
+$('timetableEditBtn').onclick=()=>{if(timetableActive==='방학'){startVacationEdit();$('timetableEditor').hidden=false;renderVacationEditor();return;}timetableDraft=JSON.parse(JSON.stringify(activeTimetable()));for(const d of timetableDays)timetableDraft[d.key]??=[];$('timetableEditor').hidden=false;renderTimetableEditor();};
 var ttWeekShift = 0;
 function ttStartMin(t){const m=String(t||'').match(/(\d{1,2}):(\d{2})/);return m?Number(m[1])*60+Number(m[2]):-1}
 function ttRowsFor(date){const dow=new Date(date+'T00:00:00').getDay();if(dow<1||dow>5)return [];const se=store?.timetableSeasons||{};let rows=[];if(!se.termEnd||date<=se.termEnd){const key=['','mon','tue','wed','thu','fri'][dow];rows=((activeTimetable()||{})[key]||[]).map(e=>({time:e.time||'',activity:e.activity||''}))}for(const e of se.entries||[]){if(e.start<=date&&date<=(e.end||e.start)&&(e.weekdays||[]).includes(dow)&&!(e.skip||[]).includes(date))rows.push({time:e.time||'',activity:e.activity||''})}return rows.map((r,i)=>({r,i})).sort((a,b)=>ttStartMin(a.r.time)-ttStartMin(b.r.time)||a.i-b.i).map(o=>o.r)}
